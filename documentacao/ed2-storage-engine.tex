@@ -69,10 +69,7 @@
 \maketitle
 
 \begin{abstract}
-% TODO: 4--6 linhas. Resumir: o que é o engine, linguagem/ambiente,
-% arquitetura final (índice, organização em disco, recuperação) e
-% principais resultados experimentais.
-Este documento descreve o projeto de um \textit{storage engine} persistente de pares chave--valor (chave \texttt{uint64}, valor de tamanho variável), desenvolvido para a disciplina de Estruturas de Dados II. Esta documentação cobre a arquitetura adotada, as decisões de projeto, a estratégia de persistência e recuperação, e a análise experimental de cada etapa.
+Este documento descreve o projeto de um \textit{storage engine} persistente de pares chave--valor (chave \texttt{uint64}, valor de tamanho variável), desenvolvido em Go para a disciplina de Estruturas de Dados II. O estado atual corresponde à Entrega 1 (\textit{Persistent Storage Engine}): um arquivo de dados \textit{append-only} com registros protegidos por CRC32 e um índice em memória reconstruído a cada inicialização. São apresentados a arquitetura, o formato em disco, a estratégia de persistência e recuperação, as limitações conhecidas e o planejamento das próximas etapas.
 \end{abstract}
 
 \IEEEpeerreviewmaketitle
@@ -80,72 +77,168 @@ Este documento descreve o projeto de um \textit{storage engine} persistente de p
 
 % ------------------------------------------------
 \section{Introdução}
-% TODO: contexto do trabalho, objetivo do engine e organização do documento.
+
+O objetivo do trabalho é projetar e implementar um mecanismo de armazenamento persistente capaz de guardar, recuperar, remover e consultar dados em disco, mantendo-se correto após encerramento e reinicialização do programa. O engine manipula pares \texttt{(chave, valor)}, em que a chave é um inteiro sem sinal de 64 bits e o valor é uma sequência de bytes de tamanho variável. Não é permitido delegar o armazenamento a um DBMS pronto.
+
+O trabalho é dividido em três etapas cumulativas: \textit{Persistent Storage Engine} (Entrega 1), \textit{Indexed Storage Engine} (Entrega 2) e \textit{Adaptive Storage Engine} (Entrega 3). Este documento acompanha a evolução do projeto; até o momento, apenas a Entrega 1 foi implementada. A Seção~II apresenta a visão geral do engine, a Seção~III detalha a arquitetura, a Seção~IV descreve cada entrega, e as demais seções tratam da metodologia, da análise e do planejamento.
 
 % ------------------------------------------------
 \section{Visão Geral do Engine}
 
 \subsection{Requisitos e Restrições}
-% TODO: chave uint64, valores variáveis, PUT substitui valor anterior,
-% persistência após reinicialização, datasets maiores que a RAM,
-% proibido delegar armazenamento a DBMS (SQLite, RocksDB, LevelDB etc.).
+
+O engine segue as regras gerais do enunciado:
+
+\begin{itemize}
+    \item pares \texttt{(chave, valor)} persistentes, com chave \texttt{uint64} e valor de tamanho variável;
+    \item \texttt{PUT} em chave existente substitui o valor anterior;
+    \item os dados permanecem disponíveis após reinicialização;
+    \item datasets podem exceder a memória disponibilizada ao engine;
+    \item o armazenamento principal não pode ser delegado a SQLite, RocksDB, LevelDB ou equivalentes.
+\end{itemize}
 
 \subsection{Tecnologias e Ambiente}
-% TODO: linguagem, bibliotecas, ambiente de execução (Docker/local),
-% como compilar e executar.
+
+O engine é escrito em Go (módulo \texttt{storage-engine}, Go 1.22) e utiliza apenas a biblioteca padrão (\texttt{encoding/binary}, \texttt{hash/crc32}, \texttt{encoding/json}, \texttt{os}, \texttt{bufio}, entre outras). O binário é gerado com:
+
+\begin{verbatim}
+go build -o engine ./cmd/engine
+\end{verbatim}
 
 \subsection{Interface de Linha de Comando}
-% TODO: descrever a implementação dos comandos
-% init, run, verify e describe.
+
+O ponto de entrada (\texttt{cmd/engine/main.go}) implementa os quatro comandos previstos no enunciado:
+
+\begin{itemize}
+    \item \texttt{init --data-dir D}: cria o diretório de dados (se necessário) e abre o engine;
+    \item \texttt{run --data-dir D --input W --output R}: executa o workload \texttt{W} (JSON Lines) e grava as respostas em \texttt{R};
+    \item \texttt{verify --data-dir D}: verifica a integridade dos dados em disco e imprime \texttt{ok} em caso de sucesso;
+    \item \texttt{describe}: imprime em JSON o nome, a entrega, a arquitetura e a linguagem do engine.
+\end{itemize}
+
+Cada invocação abre o engine, executa o comando e o fecha. Erros são impressos em \texttt{stderr} com código de saída diferente de zero.
 
 \subsection{Protocolo de Workload}
-% TODO: como o engine lê/escreve JSON Lines (put, get, delete, scan)
-% e trata erros e status (ok, not_found).
+
+O pacote \texttt{internal/protocol} lê o workload linha a linha e escreve exatamente uma resposta por linha de entrada, na ordem de processamento, repetindo o \texttt{id} da operação. Cada linha é decodificada em uma estrutura \texttt{Request} (campos opcionais \texttt{key}, \texttt{value}, \texttt{start} e \texttt{end}, usados conforme a operação), e a resposta é uma estrutura \texttt{Response} com \texttt{status}, e opcionalmente \texttt{value}, \texttt{records} ou \texttt{error}.
+
+As operações suportadas são \texttt{put}, \texttt{get}, \texttt{delete} e \texttt{scan}. O status é \texttt{ok}, \texttt{not\_found} (\texttt{get} ou \texttt{delete} de chave inexistente) ou \texttt{error}, quando faltam campos obrigatórios ou a operação é desconhecida. O leitor de linhas aceita linhas de até 1~MiB, para comportar valores maiores.
 
 % ------------------------------------------------
 \section{Arquitetura}
 
-\subsection{Organização dos Arquivos em Disco}
-% TODO: layout dos arquivos em --data-dir, formato de registro,
-% cabeçalhos, tratamento de valores de tamanho variável.
+O código é organizado em camadas, cada uma em um pacote (Fig.~\ref{fig_camadas}):
 
-% \begin{figure}[!t]
-% \centering
-% \includegraphics[width=3.1in]{arquitetura.png}
-% \caption{Visão geral da arquitetura do engine.}
-% \label{fig_arquitetura}
-% \end{figure}
+\begin{figure}[!t]
+\centering
+\footnotesize
+\begin{tabular}{|p{1.15in}|p{1.9in}|}
+\hline
+\texttt{cmd/engine} & CLI (\texttt{init}, \texttt{run}, \texttt{verify}, \texttt{describe}) \\
+\hline
+\texttt{internal/protocol} & leitura do workload e escrita dos resultados \\
+\hline
+\texttt{internal/engine} & \texttt{Put}/\texttt{Get}/\texttt{Delete}/\texttt{Scan}, \texttt{Verify}, recuperação \\
+\hline
+\texttt{internal/index} & interface \texttt{Index} e \texttt{MemIndex} (\textit{map}) \\
+\hline
+\texttt{internal/storage} & formato do registro, CRC32, arquivo \textit{append-only} \\
+\hline
+\end{tabular}
+\caption{Camadas do engine e responsabilidade de cada pacote.}
+\label{fig_camadas}
+\end{figure}
+
+\subsection{Organização dos Arquivos em Disco}
+
+Todo o armazenamento está em um único arquivo, \texttt{data.log}, dentro do diretório informado em \texttt{--data-dir}. O arquivo é um \textit{log append-only}: novas escritas são sempre anexadas ao final, e nenhum registro é sobrescrito. Uma atualização gera um novo registro para a mesma chave (o mais recente prevalece), e uma remoção gera um registro especial chamado \textit{tombstone}.
+
+Cada registro tem o formato abaixo (\textit{little-endian}):
+
+\begin{table}[!ht]
+\centering
+\caption{Formato de um registro em \texttt{data.log}.}
+\label{tab_registro}
+\begin{tabular}{|l|l|l|}
+\hline
+\textbf{Campo} & \textbf{Tamanho} & \textbf{Descrição} \\
+\hline
+\texttt{Key} & 8 bytes & chave \texttt{uint64} \\
+\texttt{Deleted} & 1 byte & 0 = ativo, 1 = \textit{tombstone} \\
+\texttt{ValueLen} & 4 bytes & tamanho do valor (\texttt{uint32}) \\
+\texttt{Value} & $N$ bytes & valor (vazio em \textit{tombstones}) \\
+\texttt{Checksum} & 4 bytes & CRC32 de todos os campos anteriores \\
+\hline
+\end{tabular}
+\end{table}
+
+O tamanho variável dos valores é tratado pelo campo \texttt{ValueLen}: o leitor lê o cabeçalho de 13 bytes, obtém o tamanho e lê o restante do registro. O tamanho total de um registro é $13 + N + 4$ bytes.
 
 \subsection{Estruturas de Índice}
-% TODO: estrutura(s) escolhida(s), justificativa e custo esperado
-% das operações.
+
+O índice é definido pela interface \texttt{Index} (\texttt{Get}, \texttt{Put}, \texttt{Delete}, \texttt{Keys}), que mapeia cada chave ao \textit{offset} do seu registro mais recente em \texttt{data.log}. Na Entrega 1, a única implementação é o \texttt{MemIndex}, um \textit{map} de \texttt{uint64} para \texttt{int64} mantido inteiramente em memória.
+
+A escolha de \textit{log append-only} com índice em memória tem como justificativa a simplicidade e a robustez: escritas sequenciais não exigem reorganizar o arquivo, e leituras pontuais custam um acesso ao índice mais uma leitura em disco, em $O(1)$ esperado. O custo é que o índice precisa caber na memória (uma entrada por chave) e ser reconstruído a cada inicialização. A interface \texttt{Index} foi criada para que, na Entrega 2, um índice em disco seja acoplado sem alterar \texttt{engine.go}, além da escolha da implementação instanciada em \texttt{Open()}.
+
+\subsection{Operações}
+
+\begin{itemize}
+    \item \textbf{PUT:} serializa o registro, anexa ao final do arquivo e atualiza o índice com o novo \textit{offset}.
+    \item \textbf{GET:} consulta o índice; se a chave existe, lê e decodifica o registro no \textit{offset} indicado (validando o CRC32); caso contrário, retorna \texttt{not\_found}.
+    \item \textbf{DELETE:} se a chave existe no índice, anexa um \textit{tombstone} ao arquivo e remove a chave do índice; caso contrário, retorna \texttt{not\_found}.
+    \item \textbf{SCAN:} seleciona no índice as chaves em $[\text{start}, \text{end}]$ (intervalo inclusivo), ordena-as e lê o valor de cada uma. O resultado é ordenado por chave e sem duplicatas. Na Entrega 1 a implementação percorre todas as chaves do índice, com custo $O(n + k\log k)$ para $n$ chaves e $k$ resultados.
+\end{itemize}
 
 \subsection{Gerenciamento de Memória}
-% TODO: cache/buffer, política de substituição e respeito ao limite de RAM.
+
+Na Entrega 1 não há \textit{cache} ou \textit{buffer} de dados: a memória utilizada é basicamente o índice (uma entrada por chave ativa) e os buffers temporários de leitura e escrita de cada registro. Os valores nunca são mantidos em memória entre operações. Um controle explícito de memória, necessário para datasets maiores que a RAM, está previsto para as próximas entregas.
 
 \subsection{Persistência, Integridade e Recuperação}
-% TODO: estratégia de escrita (log, \textit{checksums}, \textit{flush}/\textit{fsync}),
-% \texttt{verify} e procedimento de recuperação após crash.
+
+\textbf{Durabilidade.} Após cada escrita (\texttt{PUT} ou \texttt{DELETE}), o arquivo é sincronizado com o disco (\texttt{fsync}) antes de a operação ser reportada como concluída. Assim, uma operação confirmada sobrevive a um \textit{crash} imediatamente posterior.
+
+\textbf{Reinicialização.} Ao abrir o engine, o arquivo é percorrido do início ao fim, registro a registro, e o índice é reconstruído: o último registro de cada chave prevalece e \textit{tombstones} removem a chave. Dessa forma, os dados persistem entre execuções sem nenhum arquivo auxiliar.
+
+\textbf{Integridade e recuperação básica.} O CRC32 de cada registro permite detectar registros truncados ou corrompidos, como os causados por um \textit{crash} no meio de uma escrita. Durante a reconstrução do índice, a leitura é interrompida no primeiro registro inválido, e todos os registros anteriores são considerados válidos. No pior caso, apenas a escrita que estava em andamento no momento da falha é perdida.
+
+\textbf{Verificação.} O comando \texttt{verify} reabre o engine, varre o arquivo do zero com validação de CRC32, reconstrói um índice independente e confere se suas chaves estão presentes no índice atual.
 
 % ------------------------------------------------
 \section{Entregas}
 
 \subsection{Etapa 1 --- Persistent Storage Engine}
-% Requisitos: PUT, GET, DELETE; persistência e reinicialização; valores
-% variáveis; verificação básica de integridade; recuperação básica.
+
 \subsubsection{Decisões de Projeto}
-% TODO
+
+A Entrega 1 exige \texttt{PUT}, \texttt{GET} e \texttt{DELETE} persistentes, valores de tamanho variável, verificação básica de integridade e recuperação básica, sem impor uma estrutura de dados. O grupo optou por \textit{log append-only} com índice em memória pelos seguintes motivos:
+
+\begin{itemize}
+    \item escritas puramente sequenciais, sem reescrita de dados já gravados;
+    \item recuperação simples: o próprio log é a fonte da verdade, e o índice é derivado dele;
+    \item facilidade de detectar escritas incompletas por meio de \textit{checksum} por registro;
+    \item interface \texttt{Index} desacoplada, permitindo trocar o índice na Entrega 2.
+\end{itemize}
+
 \subsubsection{Implementação}
-% TODO
+
+Todos os requisitos da Entrega 1 estão implementados conforme descrito na Seção~III: \texttt{PUT}, \texttt{GET} e \texttt{DELETE}; persistência por \textit{log} com \texttt{fsync}; valores de tamanho variável; verificação por CRC32 e pelo comando \texttt{verify}; e recuperação por truncamento lógico no primeiro registro inválido. O \texttt{SCAN}, exigido apenas na Entrega 2, já possui uma implementação simples, sem preocupação com eficiência.
+
 \subsubsection{Resultados Experimentais}
-% TODO
+
+% TODO: ainda não há testes automatizados nem medições. Incluir aqui:
+% testes de put/get/delete/scan e reinício (go test ./...), teste de
+% recuperação com o processo encerrado no meio de um \texttt{run} grande
+% seguido de \texttt{verify}, e o comportamento de memória com
+% datasets maiores que a RAM.
+Os resultados experimentais da Entrega 1 ainda serão incluídos.
 
 \subsection{Etapa 2 --- Indexed Storage Engine}
 % Requisitos: SCAN(start, end) inclusivo e ordenado, sem duplicatas;
 % bom desempenho em consultas pontuais e por intervalo; ao menos um
 % índice apropriado à memória secundária.
 \subsubsection{Decisões de Projeto}
-% TODO
+% TODO: índice em disco (B+ Tree, hashing extensível, LSM etc.),
+% implementando a interface Index em internal/index.
 \subsubsection{Implementação}
 % TODO
 \subsubsection{Resultados Experimentais}
@@ -168,11 +261,29 @@ Este documento descreve o projeto de um \textit{storage engine} persistente de p
 % (ED2Bench), workloads (uniforme, sequencial, reversa, Zipf, hotspot,
 % clustered, valores grandes, carga mista, mudança de fase, pouca memória,
 % pressão de armazenamento, recuperação após crash) e como reproduzir.
+Ainda não foram realizados experimentos. Esta seção descreverá o ambiente, os \textit{datasets}, os \textit{workloads} e os procedimentos de reprodução assim que as ferramentas ED2Bench forem disponibilizadas.
 
 % ------------------------------------------------
 \section{Análise e Discussão}
-% TODO: compromissos entre tempo, espaço, escrita, leitura e robustez;
-% gargalos observados; limitações conhecidas.
+
+\subsection{Limitações da Arquitetura Atual}
+
+\begin{itemize}
+    \item \textbf{Memória:} o índice contém uma entrada por chave e precisa caber na RAM, o que limita datasets muito grandes.
+    \item \textbf{Tempo de inicialização:} reconstruir o índice exige ler o arquivo inteiro, de modo que o tempo de abertura cresce com o tamanho do \textit{log}.
+    \item \textbf{Espaço em disco:} versões antigas e \textit{tombstones} permanecem no arquivo, pois não há compactação.
+    \item \textbf{Escrita:} o \texttt{fsync} por operação garante durabilidade, mas limita o \textit{throughput} de escrita.
+    \item \textbf{SCAN:} a implementação atual percorre todas as chaves do índice e lê cada valor individualmente, sem eficiência para intervalos.
+\end{itemize}
+
+\subsection{Próximos Passos}
+
+\begin{itemize}
+    \item testes automatizados para as operações básicas e a reinicialização;
+    \item teste de recuperação com interrupção abrupta do processo;
+    \item índice em disco apropriado à memória secundária e \texttt{SCAN} eficiente (Entrega 2);
+    \item medição de memória e desempenho com datasets maiores que a RAM.
+\end{itemize}
 
 % ------------------------------------------------
 \section{Divisão de Trabalho}
@@ -186,7 +297,8 @@ Este documento descreve o projeto de um \textit{storage engine} persistente de p
 
 % ------------------------------------------------
 \section{Conclusão}
-% TODO
+
+A Entrega 1 estabelece a base do engine: um \textit{log append-only} com registros protegidos por CRC32, índice em memória desacoplado por interface e recuperação básica após falhas. A arquitetura privilegia simplicidade e corretude, e deixa explícitas as limitações que motivam as próximas etapas: índice em disco, \texttt{SCAN} eficiente, controle de memória e compactação.
 
 % -----------------------------------------------------------------------------------------------------------------
 \newpage
@@ -194,7 +306,8 @@ Este documento descreve o projeto de um \textit{storage engine} persistente de p
 \section*{Referências}
 
 \begin{itemize}
-    \item % TODO: artigos, livros, documentação e demais fontes consultadas.
+    \item Enunciado do trabalho de ED2 --- \textit{Adaptive Storage Engine Challenge}.
+    % TODO: demais fontes consultadas (artigos, livros, documentação).
 \end{itemize}
 
 \end{document}
