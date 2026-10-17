@@ -1,0 +1,200 @@
+%==========================================
+%
+% Template IEEEtran (SIBGRAPI 2024)
+% ED2 -- Adaptive Storage Engine Challenge: Documentação
+%
+%==========================================
+
+\documentclass[10pt,conference]{IEEEtran}
+
+\usepackage{cite}
+
+\ifCLASSINFOpdf
+   \usepackage[pdftex]{graphicx}
+   \graphicspath{{figs/}}
+   \DeclareGraphicsExtensions{.pdf,.jpeg,.png}
+\else
+   \usepackage[dvips]{graphicx}
+   \graphicspath{{../figs/}}
+   \DeclareGraphicsExtensions{.eps}
+\fi
+
+\usepackage[cmex10]{amsmath}
+\interdisplaylinepenalty=2500
+\usepackage{amsthm}
+\newtheorem{definition}{Definition}
+
+\usepackage{algorithmic}
+\usepackage{array}
+
+\ifCLASSOPTIONcompsoc
+  \usepackage[caption=false,font=normalsize,labelfont=sf,textfont=sf]{subfig}
+\else
+  \usepackage[caption=false,font=footnotesize]{subfig}
+\fi
+
+\usepackage{url}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+
+\hyphenation{op-tical net-works semi-conduc-tor}
+
+%-------------------------------------------------
+\newif\iffinal
+\finaltrue
+%\finalfalse
+\newcommand{\cmtid}{99999}
+%-------------------------------------------------
+
+\iffinal
+\else
+\usepackage[switch]{lineno}
+\fi
+
+\begin{document}
+
+\title{Adaptive Storage Engine: Documentação do Projeto}
+
+\iffinal
+
+\author{
+\IEEEauthorblockN{Integrante 1 \\ Integrante 2 \\ Integrante 3}
+}
+
+\else
+  \author{SIBGRAPI Paper ID: \cmtid \\ }
+  \linenumbers
+\fi
+
+\maketitle
+
+\begin{abstract}
+% TODO: 4--6 linhas. Resumir: o que é o engine, linguagem/ambiente,
+% arquitetura final (índice, organização em disco, recuperação) e
+% principais resultados experimentais.
+Este documento descreve o projeto de um \textit{storage engine} persistente de pares chave--valor (chave \texttt{uint64}, valor de tamanho variável), desenvolvido para a disciplina de Estruturas de Dados II. Esta documentação cobre a arquitetura adotada, as decisões de projeto, a estratégia de persistência e recuperação, e a análise experimental de cada etapa.
+\end{abstract}
+
+\IEEEpeerreviewmaketitle
+
+
+% ------------------------------------------------
+\section{Introdução}
+% TODO: contexto do trabalho, objetivo do engine e organização do documento.
+
+% ------------------------------------------------
+\section{Visão Geral do Engine}
+
+\subsection{Requisitos e Restrições}
+% TODO: chave uint64, valores variáveis, PUT substitui valor anterior,
+% persistência após reinicialização, datasets maiores que a RAM,
+% proibido delegar armazenamento a DBMS (SQLite, RocksDB, LevelDB etc.).
+
+\subsection{Tecnologias e Ambiente}
+% TODO: linguagem, bibliotecas, ambiente de execução (Docker/local),
+% como compilar e executar.
+
+\subsection{Interface de Linha de Comando}
+% TODO: descrever a implementação dos comandos
+% init, run, verify e describe.
+
+\subsection{Protocolo de Workload}
+% TODO: como o engine lê/escreve JSON Lines (put, get, delete, scan)
+% e trata erros e status (ok, not_found).
+
+% ------------------------------------------------
+\section{Arquitetura}
+
+\subsection{Organização dos Arquivos em Disco}
+% TODO: layout dos arquivos em --data-dir, formato de registro,
+% cabeçalhos, tratamento de valores de tamanho variável.
+
+% \begin{figure}[!t]
+% \centering
+% \includegraphics[width=3.1in]{arquitetura.png}
+% \caption{Visão geral da arquitetura do engine.}
+% \label{fig_arquitetura}
+% \end{figure}
+
+\subsection{Estruturas de Índice}
+% TODO: estrutura(s) escolhida(s), justificativa e custo esperado
+% das operações.
+
+\subsection{Gerenciamento de Memória}
+% TODO: cache/buffer, política de substituição e respeito ao limite de RAM.
+
+\subsection{Persistência, Integridade e Recuperação}
+% TODO: estratégia de escrita (log, \textit{checksums}, \textit{flush}/\textit{fsync}),
+% \texttt{verify} e procedimento de recuperação após crash.
+
+% ------------------------------------------------
+\section{Entregas}
+
+\subsection{Etapa 1 --- Persistent Storage Engine}
+% Requisitos: PUT, GET, DELETE; persistência e reinicialização; valores
+% variáveis; verificação básica de integridade; recuperação básica.
+\subsubsection{Decisões de Projeto}
+% TODO
+\subsubsection{Implementação}
+% TODO
+\subsubsection{Resultados Experimentais}
+% TODO
+
+\subsection{Etapa 2 --- Indexed Storage Engine}
+% Requisitos: SCAN(start, end) inclusivo e ordenado, sem duplicatas;
+% bom desempenho em consultas pontuais e por intervalo; ao menos um
+% índice apropriado à memória secundária.
+\subsubsection{Decisões de Projeto}
+% TODO
+\subsubsection{Implementação}
+% TODO
+\subsubsection{Resultados Experimentais}
+% TODO
+
+\subsection{Etapa 3 --- Adaptive Storage Engine}
+% Requisitos: eficiência diante de workloads desconhecidos e mutáveis;
+% evolução da arquitetura demonstrada experimentalmente.
+\subsubsection{Decisões de Projeto}
+% TODO: estratégias adotadas (Bloom filters, LSM, compressão, cache
+% adaptativo, compactação, etc.).
+\subsubsection{Implementação}
+% TODO
+\subsubsection{Resultados Experimentais}
+% TODO
+
+% ------------------------------------------------
+\section{Metodologia Experimental}
+% TODO: hardware, limites de memória, seeds, datasets, ferramentas
+% (ED2Bench), workloads (uniforme, sequencial, reversa, Zipf, hotspot,
+% clustered, valores grandes, carga mista, mudança de fase, pouca memória,
+% pressão de armazenamento, recuperação após crash) e como reproduzir.
+
+% ------------------------------------------------
+\section{Análise e Discussão}
+% TODO: compromissos entre tempo, espaço, escrita, leitura e robustez;
+% gargalos observados; limitações conhecidas.
+
+% ------------------------------------------------
+\section{Divisão de Trabalho}
+% TODO: contribuição de cada integrante.
+
+% ------------------------------------------------
+\section{AI-Assisted Engineering}
+% TODO (exigido na entrega final): como ferramentas de IA generativa
+% foram usadas (programação, depuração, estudo, documentação, análise),
+% o que foi validado pelo grupo e como.
+
+% ------------------------------------------------
+\section{Conclusão}
+% TODO
+
+% -----------------------------------------------------------------------------------------------------------------
+\newpage
+
+\section*{Referências}
+
+\begin{itemize}
+    \item % TODO: artigos, livros, documentação e demais fontes consultadas.
+\end{itemize}
+
+\end{document}
