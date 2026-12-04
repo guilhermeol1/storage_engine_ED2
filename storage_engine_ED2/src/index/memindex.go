@@ -1,12 +1,12 @@
 package index
 
 // Index é a interface que qualquer estrutura de índice precisa cumprir.
-// Na Entrega 1, MemIndex (um map simples) é suficiente. Na Entrega 2, basta
-// criar outro tipo (ex: BPlusTreeIndex) que implemente esta mesma interface
-// — engine.go não precisa mudar nada.
+// O engine só conversa com o índice por esta interface, então trocar a
+// implementação (map em memória, hash em disco, B+ Tree...) não exige mudar
+// engine.go além da linha que instancia o índice em Open().
 type Index interface {
-	// Get retorna o offset no arquivo de dados onde o registro mais
-	// recente da chave está, e se a chave existe (e não foi deletada).
+	// Get retorna o offset no arquivo de dados onde está o registro mais
+	// recente da chave, e se a chave existe (e não foi deletada).
 	Get(key uint64) (offset int64, ok bool)
 
 	// Put registra/atualiza o offset do registro mais recente de uma chave.
@@ -15,9 +15,11 @@ type Index interface {
 	// Delete remove a chave do índice.
 	Delete(key uint64)
 
-	// Keys retorna todas as chaves presentes no índice.
-	// Usado pelo Scan — na Entrega 1 não precisa ser eficiente nem ordenado,
-	// já que o próprio engine ordena o resultado antes de responder.
+	// Len retorna quantas chaves vivas existem no índice.
+	Len() int
+
+	// Keys retorna todas as chaves presentes no índice, em qualquer ordem.
+	// Usado apenas pelo Verify.
 	Keys() []uint64
 }
 
@@ -43,6 +45,8 @@ func (idx *MemIndex) Put(key uint64, offset int64) {
 func (idx *MemIndex) Delete(key uint64) {
 	delete(idx.m, key)
 }
+
+func (idx *MemIndex) Len() int { return len(idx.m) }
 
 func (idx *MemIndex) Keys() []uint64 {
 	keys := make([]uint64, 0, len(idx.m))

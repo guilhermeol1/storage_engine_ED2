@@ -11,28 +11,20 @@ import (
 
 // Request espelha uma linha do workload.jsonl de entrada.
 // Os campos são ponteiros/omitempty porque cada "op" usa um subconjunto
-// diferente deles (put usa key+value, scan usa start+end, etc).
+// diferente deles (put usa key+value, get/delete usam só key).
 type Request struct {
 	ID    int64   `json:"id"`
 	Op    string  `json:"op"`
 	Key   *uint64 `json:"key,omitempty"`
 	Value *string `json:"value,omitempty"`
-	Start *uint64 `json:"start,omitempty"`
-	End   *uint64 `json:"end,omitempty"`
-}
-
-type ScanRecord struct {
-	Key   uint64 `json:"key"`
-	Value string `json:"value"`
 }
 
 // Response espelha uma linha do results.jsonl de saída.
 type Response struct {
-	ID      int64        `json:"id"`
-	Status  string       `json:"status"` // "ok", "not_found", "error"
-	Value   *string      `json:"value,omitempty"`
-	Records []ScanRecord `json:"records,omitempty"`
-	Error   string       `json:"error,omitempty"`
+	ID     int64   `json:"id"`
+	Status string  `json:"status"` // "ok", "not_found", "error"
+	Value  *string `json:"value,omitempty"`
+	Error  string  `json:"error,omitempty"`
 }
 
 // Run lê o workload linha a linha de `input`, executa cada operação no
@@ -103,20 +95,6 @@ func handle(e *engine.Engine, req Request) Response {
 			return Response{ID: req.ID, Status: "error", Error: err.Error()}
 		}
 		return Response{ID: req.ID, Status: "ok"}
-
-	case "scan":
-		if req.Start == nil || req.End == nil {
-			return Response{ID: req.ID, Status: "error", Error: "scan requer start e end"}
-		}
-		results, err := e.Scan(*req.Start, *req.End)
-		if err != nil {
-			return Response{ID: req.ID, Status: "error", Error: err.Error()}
-		}
-		records := make([]ScanRecord, 0, len(results))
-		for _, r := range results {
-			records = append(records, ScanRecord{Key: r.Key, Value: string(r.Value)})
-		}
-		return Response{ID: req.ID, Status: "ok", Records: records}
 
 	default:
 		return Response{ID: req.ID, Status: "error", Error: "operação desconhecida: " + req.Op}
