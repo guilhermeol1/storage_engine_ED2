@@ -1,0 +1,237 @@
+%==========================================
+%
+% Template IEEEtran
+% ED2 -- Persistent Storage Engine: Relatório Final do Trabalho
+%
+%==========================================
+
+\documentclass[10pt,conference]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazilian]{babel}
+\usepackage{cite}
+\usepackage{graphicx}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+
+\newcommand{\cod}[1]{\texttt{#1}}
+
+\begin{document}
+
+\title{Persistent Storage Engine:\\Relatório Final do Trabalho}
+
+\author{
+\IEEEauthorblockN{Guilherme Oliveira Figueiredo \quad Maria Eduarda Oliveira de Amorim Meneses}
+\IEEEauthorblockA{Estrutura de Dados II --- 2026/2}
+}
+
+\maketitle
+
+\begin{abstract}
+Este relatório descreve um \textit{storage engine} chave--valor persistente, escrito em Go, com chaves \cod{uint64} e valores de tamanho variável. Os dados ficam em um arquivo \textit{append-only} com registros protegidos por CRC32, e um índice associa cada chave à posição do seu registro mais recente. O engine implementa \cod{PUT}, \cod{GET}, \cod{DELETE} e \cod{VERIFY}, mantém os dados após reinicializações e foi validado com os testes públicos da disciplina, com um conjunto de testes próprio e com uma carga de 400 mil operações.
+\end{abstract}
+
+% ------------------------------------------------
+\section{Introdução}
+
+O objetivo do trabalho é implementar um mecanismo de armazenamento que guarde, recupere e remova pares \cod{(chave, valor)} em disco, continuando correto após o programa ser encerrado e iniciado novamente. Não é permitido usar SGBDs ou \textit{storage engines} prontos: o formato dos arquivos e a forma de localizar os dados são responsabilidade do grupo.
+
+O engine é escrito em Go e usa apenas a biblioteca padrão. Ele lê as operações em JSON Lines e escreve uma resposta por operação, conforme o contrato \cod{run.sh -{}-data-dir D -{}-input W -{}-output R}.
+
+% ------------------------------------------------
+\section{Arquitetura}
+
+O código é dividido em camadas, uma por pacote (Tabela~\ref{tab_camadas}). Cada camada só conversa com a camada imediatamente abaixo.
+
+\begin{table}[!h]
+\centering
+\caption{Camadas do engine.}
+\label{tab_camadas}
+\footnotesize
+\begin{tabular}{@{}>{\ttfamily}l p{1.95in}@{}}
+\toprule
+\textrm{\textbf{Pacote}} & \textbf{Responsabilidade} \\
+\midrule
+cmd/engine & linha de comando (\cod{run}, \cod{verify}) \\
+protocol   & leitura do JSONL, validação dos campos e escrita das respostas \\
+engine     & \cod{Put}, \cod{Get}, \cod{Delete}, \cod{Verify} e reconstrução do índice \\
+index      & interface \cod{Index} e implementação chave $\rightarrow$ \textit{offset} \\
+storage    & formato binário do registro, CRC32 e arquivo \textit{append-only} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A organização escolhida é um \textbf{\textit{log append-only} com índice} (Fig.~\ref{fig_log}):
+
+\begin{itemize}
+    \item \textbf{Os valores ficam sempre em disco}, no arquivo \cod{data.log}. Toda escrita acrescenta um registro ao final; nenhum registro é alterado no lugar.
+    \item \textbf{O índice} guarda, para cada chave viva, o \textit{offset} (posição em bytes) do seu registro mais recente.
+    \item \textbf{PUT} acrescenta um registro e aponta o índice para ele. Na sobrescrita, a versão anterior continua no arquivo, mas deixa de ser alcançável.
+    \item \textbf{GET} consulta o índice e faz uma única leitura no \textit{offset} indicado, validando o CRC32. Se a chave não está no índice, responde \cod{not\_found}.
+    \item \textbf{DELETE} acrescenta um registro especial, o \textit{tombstone}, e retira a chave do índice. Uma reinserção posterior é apenas um novo \cod{PUT}.
+\end{itemize}
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[
+    font=\scriptsize,
+    rec/.style={draw, minimum height=5mm, inner sep=1.5pt, align=center},
+    old/.style={rec, fill=black!8, text=black!55},
+    live/.style={rec, fill=blue!12},
+    tomb/.style={rec, fill=red!12},
+    idx/.style={draw, minimum width=11mm, minimum height=4.5mm, inner sep=1pt},
+    >={Stealth[length=1.6mm]}
+]
+% data.log
+\node[old]  (r0) {10: alfa};
+\node[old,  right=0pt of r0] (r1) {20: beta};
+\node[live, right=0pt of r1] (r2) {10: alfa-v2};
+\node[tomb, right=0pt of r2] (r3) {20: \textdagger};
+\node[live, right=0pt of r3] (r4) {20: beta-2};
+\node[anchor=east] at ($(r0.west)+(-1mm,0)$) {\cod{data.log}};
+\foreach \n/\o in {r0/0, r1/21, r2/42, r3/66, r4/83}
+    \node[below=0pt of \n.south west, anchor=north west, text=black!60, font=\tiny] {\o};
+% índice
+\node[idx, above=7mm of r1] (i10) {10 $\mapsto$ 42};
+\node[idx, right=2mm of i10] (i20) {20 $\mapsto$ 83};
+\node[anchor=east] at ($(i10.west)+(-1mm,0)$) {índice};
+\draw[->] (i10.south) to[out=-90, in=90] (r2.north);
+\draw[->] (i20.south) to[out=-60, in=90] (r4.north);
+\end{tikzpicture}
+\caption{Estado após \cod{PUT(10,alfa)}, \cod{PUT(20,beta)}, \cod{PUT(10,alfa-v2)}, \cod{DELETE(20)} e \cod{PUT(20,beta-2)}. Registros em cinza são versões antigas; \textdagger{} é o \textit{tombstone}. Os números abaixo são os \textit{offsets}.}
+\label{fig_log}
+\end{figure}
+
+\textbf{Justificativa.} Escritas sequenciais nunca precisam reorganizar o arquivo, a busca custa uma consulta ao índice mais uma leitura em disco, e o próprio \textit{log} é a fonte da verdade: o índice pode sempre ser reconstruído a partir dele. O engine só acessa o índice pela interface \cod{Index} (\cod{Get}, \cod{Put}, \cod{Delete}, \cod{Len}, \cod{Keys}), de modo que a estrutura pode ser trocada --- por exemplo, por um hash extensível ou uma B+ Tree em disco --- sem mudar o restante do código. A implementação atual é um \textit{map} em memória.
+
+% ------------------------------------------------
+\section{Formato dos Arquivos}
+
+O diretório de dados contém um único arquivo, \cod{data.log}, formado por registros gravados um após o outro, sem cabeçalho global. O formato de cada registro está na Tabela~\ref{tab_registro} (\textit{little-endian}).
+
+\begin{table}[!t]
+\centering
+\caption{Formato de um registro no arquivo de dados.}
+\label{tab_registro}
+\footnotesize
+\begin{tabular}{@{}>{\ttfamily}l l p{1.45in}@{}}
+\toprule
+\textrm{\textbf{Campo}} & \textbf{Tamanho} & \textbf{Conteúdo} \\
+\midrule
+Key      & 8 bytes   & chave (\cod{uint64}) \\
+Deleted  & 1 byte    & 0 = ativo, 1 = \textit{tombstone} \\
+ValueLen & 4 bytes   & tamanho $N$ do valor (\cod{uint32}) \\
+Value    & $N$ bytes & valor (vazio em \textit{tombstones}) \\
+Checksum & 4 bytes   & CRC32 de todos os campos anteriores \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Um registro ocupa $17 + N$ bytes; \cod{PUT(91, "abc")}, por exemplo, ocupa 20 bytes. O campo \cod{ValueLen} é o que permite valores de tamanho variável: o leitor lê o cabeçalho de 13 bytes, descobre o tamanho e lê o restante. Valores são limitados a 64~MiB, o que também impede que um \cod{ValueLen} corrompido provoque uma alocação gigante.
+
+% ------------------------------------------------
+\section{Persistência e Integridade}
+
+\textbf{Escrita.} Cada registro é gravado diretamente no arquivo, sem \textit{cache} próprio. No encerramento normal, o arquivo é sincronizado com o disco (\cod{fsync}) antes de ser fechado. Como recuperação após falha abrupta não é requisito desta edição, não há \cod{fsync} a cada operação, o que deixaria cargas grandes muito mais lentas.
+
+\textbf{Reinicialização.} Ao abrir, o engine percorre o \cod{data.log} do início ao fim e reconstrói o índice: o último registro de cada chave prevalece e um \textit{tombstone} remove a chave. Nenhum arquivo auxiliar é necessário.
+
+\textbf{Integridade na abertura.} O engine distingue dois casos:
+\begin{itemize}
+    \item \textit{registro incompleto no final} (escrita interrompida): o arquivo é cortado no último registro válido, para que as escritas seguintes não fiquem escondidas atrás de bytes inválidos;
+    \item \textit{CRC32 inválido no meio do arquivo}: o engine se recusa a abrir, com mensagem clara, e não altera o arquivo.
+\end{itemize}
+
+\textbf{VERIFY.} A operação relê o arquivo inteiro e confere: (1) o CRC32 de todos os registros; (2) se o arquivo termina exatamente no fim do último registro; e (3) se o índice aponta, para cada chave viva, para o registro mais recente dela, sem chaves a mais ou a menos.
+
+\textbf{Erros.} Toda falha gera uma resposta explícita \cod{\{"status":"error","message":...\}} com o mesmo \cod{id} da operação. Uma linha inválida (JSON malformado, chave negativa, valor que não é texto, operação desconhecida) não interrompe as demais, e o arquivo de saída tem sempre uma resposta por operação.
+
+% ------------------------------------------------
+\section{Testes}
+
+Além dos testes públicos, o grupo criou o conjunto da Tabela~\ref{tab_testes}, executado com \cod{bash tests/run\_tests.sh}.
+
+\begin{table}[!t]
+\centering
+\caption{Testes criados pelo grupo.}
+\label{tab_testes}
+\footnotesize
+\begin{tabular}{@{}p{1.05in} p{2.1in}@{}}
+\toprule
+\textbf{Teste} & \textbf{O que verifica} \\
+\midrule
+Operações básicas & inserção, sobrescrita, remoção, remoção de chave inexistente e reinserção \\
+Valores e chaves  & valor vazio, 1 byte, 300~KB, acentos e emoji; chaves 0 e $2^{64}-1$ \\
+Persistência      & dados, sobrescritas e remoções após reabrir; 5.000 chaves em 3 reinícios \\
+Integridade       & 1 byte corrompido é detectado sem alterar o arquivo; registro final incompleto é descartado \\
+Protocolo         & JSON inválido, tipos errados, campo ausente e operação desconhecida geram \cod{error} sem parar o processamento \\
+Workloads         & workloads do grupo e públicos, em dois processos sobre o mesmo diretório \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ------------------------------------------------
+\section{Resultados}
+
+\textbf{Ambiente.} Contêiner Linux (Debian 13) com Go 1.27.4, 8 núcleos e 5,3~GB de RAM, sob Docker Desktop/WSL2. A validação também foi repetida com Go 1.18, a versão mínima suportada. Os tempos são a mediana de 3 execuções e incluem o início do processo.
+
+\textbf{Workloads.} Cada workload tem duas partes executadas em processos separados sobre o mesmo diretório de dados: \textit{setup} grava os dados e \textit{restart} confere se eles sobreviveram ao reinício. W1 é o workload público; W2 é o do grupo, que acrescenta valores de 100~KB, Unicode, chaves extremas, reinserção e três operações inválidas propositais. Todas as respostas conferiram com as esperadas (Tabela~\ref{tab_resultados}).
+
+\begin{table}[!t]
+\centering
+\caption{Resultados dos workloads (mediana de 3 execuções). \textit{nf} = chave não encontrada; \textit{err} = erro proposital.}
+\label{tab_resultados}
+\footnotesize
+\begin{tabular}{@{}l r l r r@{}}
+\toprule
+\textbf{Workload} & \textbf{Ops} & \textbf{Respostas} & \textbf{Tempo} & \textbf{\cod{data.log}} \\
+\midrule
+W1 \textit{setup}   &  8 & 7 ok, 1 nf          & 0,20~s & 83~B \\
+W1 \textit{restart} &  5 & 4 ok, 1 nf          & 0,11~s & 115~B \\
+W2 \textit{setup}   & 24 & 18 ok, 3 nf, 3 err  & 0,12~s & 98~KB \\
+W2 \textit{restart} & 12 & 10 ok, 2 nf         & 0,08~s & 98~KB \\
+\midrule
+\multicolumn{5}{@{}l}{Todas as respostas: PASS no verificador oficial.} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Carga maior.} Para observar o comportamento além dos testes de correção, foi gerada uma carga com 200 mil inserções, 100 mil sobrescritas, 50 mil remoções e 50 mil buscas, terminando com \cod{VERIFY}. Ela levou 10,2~s (cerca de 39 mil operações por segundo), e o \textit{restart} com 50 mil buscas levou 5,3~s, dos quais boa parte é a releitura do arquivo para reconstruir o índice e para o \cod{VERIFY}. Ao final, havia 150 mil chaves vivas, que ocupariam 21,4~MB em registros, enquanto o \cod{data.log} tinha 43,6~MB: as versões antigas e os \textit{tombstones} dobram o tamanho do arquivo. O pico de memória do processo foi de 26~MB, menor que o próprio arquivo de dados, o que confirma que os valores não são mantidos em RAM.
+
+% ------------------------------------------------
+\section{Limitações}
+
+\begin{itemize}
+    \item \textbf{Índice em memória:} os valores ficam em disco, mas o índice ocupa algumas dezenas de bytes por chave viva. Com valores pequenos e um número muito grande de chaves, ele pode exceder a memória disponível. A solução prevista é um índice em disco implementando a mesma interface \cod{Index}.
+    \item \textbf{Sem compactação:} versões antigas e \textit{tombstones} nunca são removidos, e o arquivo só cresce (2$\times$ os dados vivos na carga maior).
+    \item \textbf{Abertura proporcional ao \textit{log}:} cada execução relê o arquivo inteiro para reconstruir o índice.
+    \item \textbf{Sem garantia após falha abrupta:} fora do escopo desta edição; ainda assim, um registro final incompleto é detectado e descartado.
+    \item Um único processo por diretório de dados, sem trava contra acesso concorrente.
+\end{itemize}
+
+% ------------------------------------------------
+\section{Contribuição dos Integrantes}
+
+O trabalho foi desenvolvido em conjunto pelos dois integrantes, que participaram de todas as etapas: definição da arquitetura e do formato dos arquivos, implementação, criação dos testes, documentação e preparação deste relatório.
+
+% ------------------------------------------------
+\section{Uso de IA Generativa}
+
+O grupo utilizou o assistente Claude (Anthropic) como apoio na revisão do código, na identificação de erros, na escrita de testes e na redação da documentação. Todas as sugestões foram revisadas pelo grupo, e o funcionamento foi validado executando os testes públicos, o conjunto de testes do grupo e as medições deste relatório.
+
+% ------------------------------------------------
+\section{Conclusão}
+
+O engine cumpre os requisitos da entrega: \cod{PUT}, \cod{GET}, \cod{DELETE} e \cod{VERIFY} corretos, valores de tamanho variável, persistência entre execuções e erros explícitos sem corromper os arquivos. A arquitetura de \textit{log} com índice privilegia simplicidade e corretude, e as limitações levantadas --- índice em memória e ausência de compactação --- apontam os próximos passos naturais: um índice em disco atrás da interface já existente e a compactação periódica do \textit{log}.
+
+% ------------------------------------------------
+\begin{thebibliography}{1}
+\bibitem{enunciado} Estrutura de Dados II, \textit{Adaptive Storage Engine Challenge} --- enunciado e guia de submissão, 2026.
+\bibitem{go} The Go Authors, ``The Go Programming Language Specification'' e documentação da biblioteca padrão, \url{https://go.dev/doc/}.
+\end{thebibliography}
+
+\end{document}
