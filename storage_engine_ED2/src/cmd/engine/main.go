@@ -10,7 +10,7 @@ import (
 	"storage-engine/src/protocol"
 )
 
-// Uso esperado (ver seção 6 do enunciado):
+// Uso (normalmente chamado pelo run.sh na raiz do projeto):
 //
 //	engine init   --data-dir /data
 //	engine run    --data-dir /data --input /input/workload.jsonl --output /output/results.jsonl
@@ -73,6 +73,9 @@ func runRun(args []string) error {
 	}
 	defer e.Close()
 
+	if *inputPath == "" || *outputPath == "" {
+		return fmt.Errorf("run requer --input e --output")
+	}
 	in, err := os.Open(*inputPath)
 	if err != nil {
 		return err
@@ -85,7 +88,10 @@ func runRun(args []string) error {
 	}
 	defer out.Close()
 
-	return protocol.Run(e, in, out)
+	if err := protocol.Run(e, in, out); err != nil {
+		return err
+	}
+	return out.Sync()
 }
 
 func runVerify(args []string) error {
@@ -109,8 +115,7 @@ func runVerify(args []string) error {
 func runDescribe(args []string) error {
 	info := map[string]any{
 		"name":        "storage-engine",
-		"entrega":     1,
-		"arquitetura": "append-only log + indice em memoria (map)",
+		"arquitetura": "append-only log + indice",
 		"linguagem":   "go",
 	}
 	enc := json.NewEncoder(os.Stdout)
