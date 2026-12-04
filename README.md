@@ -125,6 +125,7 @@ src/storage/record.go        -> formato binário de um registro + checksum CRC32
 src/storage/file.go          -> arquivo de dados append-only
 tests/                       -> testes do grupo (Go + workloads JSONL + run_tests.sh)
 workloads/public/, scripts/  -> workload público e verificador fornecidos pela disciplina
+documentacao/                -> relatório (report.tex / report.pdf, modelo IEEE)
 ```
 
 A organização é um **log append-only com índice**:
