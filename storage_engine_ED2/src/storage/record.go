@@ -1,9 +1,8 @@
 package storage
 
 import (
-	"bytes"
 	"encoding/binary"
-	"fmt"
+	"errors"
 	"hash/crc32"
 	"io"
 )
@@ -21,6 +20,11 @@ import (
 const (
 	headerSize = 8 + 1 + 4 // Key + Deleted + ValueLen
 	footerSize = 4         // Checksum
+
+	// MaxValueLen limita o tamanho de um valor. Além de evitar valores
+	// absurdos, protege a leitura: se um ValueLen corrompido disser "4 GB",
+	// tratamos como registro corrompido em vez de tentar alocar essa memória.
+	MaxValueLen = 64 << 20 // 64 MiB
 )
 
 type Record struct {
@@ -53,9 +57,8 @@ func Encode(rec Record) []byte {
 // Retorna o registro, o número total de bytes que ele ocupa em disco (para o
 // chamador avançar o offset) e um erro.
 //
-// Se o registro estiver truncado ou com checksum inválido (indicando escrita
-// incompleta por crash), retorna ErrCorrupted — o chamador deve tratar isso
-// como "fim válido dos dados", não como falha fatal.
+// Retorna ErrTruncated se o arquivo terminar no meio do registro e
+// ErrCorrupted se o checksum não bater.
 func DecodeAt(r io.ReaderAt, offset int64) (Record, int64, error) {
 	header := make([]byte, headerSize)
 	n, err := r.ReadAt(header, offset)
@@ -63,12 +66,15 @@ func DecodeAt(r io.ReaderAt, offset int64) (Record, int64, error) {
 		return Record{}, 0, io.EOF
 	}
 	if n < headerSize {
-		return Record{}, 0, ErrCorrupted
+		return Record{}, 0, ErrTruncated
 	}
 
 	key := binary.LittleEndian.Uint64(header[0:8])
 	deleted := header[8] == 1
 	valueLen := binary.LittleEndian.Uint32(header[9:13])
+	if valueLen > MaxValueLen || header[8] > 1 {
+		return Record{}, 0, ErrCorrupted
+	}
 
 	totalSize := int64(headerSize) + int64(valueLen) + int64(footerSize)
 	full := make([]byte, totalSize)
@@ -77,9 +83,9 @@ func DecodeAt(r io.ReaderAt, offset int64) (Record, int64, error) {
 		return Record{}, 0, err
 	}
 	if int64(n) < totalSize {
-		// Registro incompleto: provavelmente a última escrita foi
-		// interrompida por um crash antes de terminar.
-		return Record{}, 0, ErrCorrupted
+		// Registro incompleto: a última escrita foi interrompida antes de
+		// terminar (ex: processo morto no meio da escrita).
+		return Record{}, 0, ErrTruncated
 	}
 
 	value := full[headerSize : headerSize+int(valueLen)]
@@ -93,9 +99,16 @@ func DecodeAt(r io.ReaderAt, offset int64) (Record, int64, error) {
 	rec := Record{
 		Key:     key,
 		Deleted: deleted,
-		Value:   bytes.Clone(value),
+		Value:   append([]byte(nil), value...),
 	}
 	return rec, totalSize, nil
 }
 
-var ErrCorrupted = fmt.Errorf("storage: registro corrompido ou truncado")
+var (
+	// ErrCorrupted: o registro está inteiro no arquivo, mas o conteúdo não
+	// bate com o checksum (ou o cabeçalho tem valores impossíveis).
+	ErrCorrupted = errors.New("storage: registro corrompido (checksum inválido)")
+
+	// ErrTruncated: o arquivo acaba no meio de um registro.
+	ErrTruncated = errors.New("storage: registro incompleto no final do arquivo")
+)
