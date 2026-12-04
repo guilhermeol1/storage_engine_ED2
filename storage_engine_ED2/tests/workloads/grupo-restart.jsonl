@@ -1,0 +1,12 @@
+{"id": 101, "op": "get", "key": 1}
+{"id": 102, "op": "get", "key": 2}
+{"id": 103, "op": "get", "key": 3}
+{"id": 104, "op": "get", "key": 4}
+{"id": 105, "op": "get", "key": 5}
+{"id": 106, "op": "get", "key": 18446744073709551615}
+{"id": 107, "op": "get", "key": 0}
+{"id": 108, "op": "get", "key": 6}
+{"id": 109, "op": "get", "key": 7}
+{"id": 110, "op": "put", "key": 2, "value": "dois-de-volta"}
+{"id": 111, "op": "get", "key": 2}
+{"id": 112, "op": "verify"}
