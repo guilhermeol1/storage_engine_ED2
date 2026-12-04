@@ -5,8 +5,8 @@ import (
 	"io"
 	"sort"
 
-	"storage-engine/internal/index"
-	"storage-engine/internal/storage"
+	"storage-engine/src/index"
+	"storage-engine/src/storage"
 )
 
 var ErrNotFound = errors.New("engine: key not found")

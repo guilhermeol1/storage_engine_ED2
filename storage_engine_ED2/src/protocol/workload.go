@@ -6,7 +6,7 @@ import (
 	"errors"
 	"io"
 
-	"storage-engine/internal/engine"
+	"storage-engine/src/engine"
 )
 
 // Request espelha uma linha do workload.jsonl de entrada.

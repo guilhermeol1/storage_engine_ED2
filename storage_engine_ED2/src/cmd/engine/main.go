@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 
-	"storage-engine/internal/engine"
-	"storage-engine/internal/protocol"
+	"storage-engine/src/engine"
+	"storage-engine/src/protocol"
 )
 
 // Uso esperado (ver seção 6 do enunciado):
