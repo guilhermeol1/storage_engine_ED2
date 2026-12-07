@@ -33,8 +33,6 @@ go version                            # deve mostrar go1.18 ou superior
 
 ## Como executar
 
-Contrato de execução da disciplina:
-
 ```bash
 ./run.sh --data-dir CAMINHO --input CAMINHO --output CAMINHO
 ```
