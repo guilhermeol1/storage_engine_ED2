@@ -12,10 +12,7 @@ import (
 	"storage-engine/src/engine"
 )
 
-// Request espelha uma linha do workload de entrada. Os campos ficam como
-// json.RawMessage para que um campo com tipo errado (ex: key negativa ou
-// value numérico) gere uma resposta de erro para AQUELA operação, mantendo
-// o id, em vez de abortar o processamento do arquivo inteiro.
+// Request é uma linha do workload. Os campos ficam crus para validar um por um.
 type Request struct {
 	ID    json.RawMessage `json:"id"`
 	Op    string          `json:"op"`
@@ -23,23 +20,17 @@ type Request struct {
 	Value json.RawMessage `json:"value"`
 }
 
-// Response espelha uma linha do arquivo de saída.
+// Response é uma linha do arquivo de saída.
 type Response struct {
-	ID      json.RawMessage `json:"id"`     // devolvido exatamente como veio na entrada
+	ID      json.RawMessage `json:"id"`     // mesmo id da entrada
 	Status  string          `json:"status"` // "ok", "not_found" ou "error"
 	Value   *string         `json:"value,omitempty"`
 	Message string          `json:"message,omitempty"`
 }
 
-// Run lê o workload linha a linha de `input`, executa cada operação no
-// engine, em ordem, e escreve exatamente uma resposta JSON por operação em
-// `output`. Linhas em branco são ignoradas (não são operações).
-//
-// Só retorna erro se não for possível ler a entrada ou escrever a saída;
-// erros de uma operação viram {"status":"error","message":...}.
+// Run executa o workload linha por linha e escreve uma resposta por operação.
 func Run(e *engine.Engine, input io.Reader, output io.Writer) error {
-	// bufio.Reader (e não Scanner) para não ter limite de tamanho de linha:
-	// valores podem ser grandes.
+	// sem limite de tamanho de linha
 	reader := bufio.NewReaderSize(input, 1<<20)
 	writer := bufio.NewWriter(output)
 
@@ -81,8 +72,7 @@ func handleLine(e *engine.Engine, line []byte) Response {
 	return handle(e, req)
 }
 
-// extractID tenta recuperar o id de uma linha que não pôde ser decodificada
-// como request (por exemplo, porque algum campo tem tipo inesperado).
+// extractID tenta pegar o id de uma linha inválida.
 func extractID(line []byte) json.RawMessage {
 	var probe map[string]json.RawMessage
 	if json.Unmarshal(line, &probe) == nil {
@@ -158,9 +148,7 @@ func handle(e *engine.Engine, req Request) Response {
 	}
 }
 
-// parseKey exige que a chave seja um inteiro JSON no intervalo de uint64.
-// Decodificar direto para uint64 (e não para float64) preserva chaves
-// grandes como 18446744073709551615 sem perda de precisão.
+// parseKey valida a chave (inteiro entre 0 e o máximo de uint64).
 func parseKey(raw json.RawMessage) (uint64, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return 0, errors.New("campo \"key\" ausente")

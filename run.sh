@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# Contrato de execução:
-#   ./run.sh --data-dir CAMINHO --input CAMINHO --output CAMINHO
-#
-# 1. Compila o engine (Go >= 1.18) em ./bin/engine. O "go build" é
-#    incremental: só recompila se o código mudou.
-# 2. Executa o workload. O diretório de dados é criado se não existir e é
-#    reaproveitado entre execuções com o mesmo --data-dir.
+# Uso: ./run.sh --data-dir CAMINHO --input CAMINHO --output CAMINHO
+# Compila o engine em bin/engine e roda o workload.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,7 +11,7 @@ if ! command -v go >/dev/null 2>&1; then
     exit 1
 fi
 
-# Em ambientes sem HOME definido o Go não tem onde guardar o cache de build.
+# sem HOME, o Go precisa de um lugar para o cache
 if [ -z "${GOCACHE:-}" ] && [ -z "${HOME:-}" ] && [ -z "${XDG_CACHE_HOME:-}" ]; then
     export GOCACHE="$ROOT/.gocache"
 fi

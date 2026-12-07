@@ -207,8 +207,7 @@ func TestVerifyDetectsCorruption(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// O engine deve recusar abrir com erro claro, sem "consertar" em
-	// silêncio nem apagar dados.
+	// tem que recusar abrir
 	_, err = engine.Open(dir)
 	if err == nil || !strings.Contains(err.Error(), "corrompido") {
 		t.Fatalf("esperado erro de corrupção ao abrir, veio %v", err)
@@ -246,8 +245,7 @@ func TestIncompleteTailIsDiscarded(t *testing.T) {
 
 // ---------------------------------------------------------- protocolo JSONL
 
-// runWorkload executa um arquivo JSONL num engine recém-aberto (= um novo
-// processo) e compara com o arquivo .expected.jsonl correspondente.
+// runWorkload roda um workload num engine novo e compara com o .expected.jsonl.
 func runWorkload(t *testing.T, dir, input, expected string) {
 	t.Helper()
 	e := open(t, dir)
@@ -352,8 +350,7 @@ func splitLines(data []byte) [][]byte {
 	return lines
 }
 
-// compareResults compara resposta por resposta. Para status "error" só o
-// status é comparado: o texto da mensagem é livre.
+// compareResults compara resposta por resposta (em erro, só o status).
 func compareResults(t *testing.T, want, got [][]byte) {
 	t.Helper()
 	if len(want) != len(got) {

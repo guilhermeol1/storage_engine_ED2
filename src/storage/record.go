@@ -14,16 +14,11 @@ import (
 //	[4 bytes]  ValueLen   uint32 (tamanho do Value, 0 se Deleted)
 //	[N bytes]  Value
 //	[4 bytes]  Checksum   CRC32 de (Key + Deleted + ValueLen + Value)
-//
-// O Checksum no final permite detectar registros truncados/corrompidos
-// (ex: processo morto no meio de uma escrita).
 const (
 	headerSize = 8 + 1 + 4 // Key + Deleted + ValueLen
 	footerSize = 4         // Checksum
 
-	// MaxValueLen limita o tamanho de um valor. Além de evitar valores
-	// absurdos, protege a leitura: se um ValueLen corrompido disser "4 GB",
-	// tratamos como registro corrompido em vez de tentar alocar essa memória.
+	// tamanho máximo de um valor
 	MaxValueLen = 64 << 20 // 64 MiB
 )
 
@@ -33,7 +28,7 @@ type Record struct {
 	Value   []byte
 }
 
-// Encode serializa o Record para bytes, prontos para escrever no arquivo.
+// Encode transforma o registro em bytes.
 func Encode(rec Record) []byte {
 	valueLen := uint32(len(rec.Value))
 	buf := make([]byte, headerSize+len(rec.Value)+footerSize)
@@ -53,12 +48,7 @@ func Encode(rec Record) []byte {
 	return buf
 }
 
-// DecodeAt lê um único registro a partir de um io.ReaderAt, começando em offset.
-// Retorna o registro, o número total de bytes que ele ocupa em disco (para o
-// chamador avançar o offset) e um erro.
-//
-// Retorna ErrTruncated se o arquivo terminar no meio do registro e
-// ErrCorrupted se o checksum não bater.
+// DecodeAt lê o registro que começa em offset e devolve também o tamanho dele.
 func DecodeAt(r io.ReaderAt, offset int64) (Record, int64, error) {
 	header := make([]byte, headerSize)
 	n, err := r.ReadAt(header, offset)
@@ -83,8 +73,7 @@ func DecodeAt(r io.ReaderAt, offset int64) (Record, int64, error) {
 		return Record{}, 0, err
 	}
 	if int64(n) < totalSize {
-		// Registro incompleto: a última escrita foi interrompida antes de
-		// terminar (ex: processo morto no meio da escrita).
+		// registro incompleto no final do arquivo
 		return Record{}, 0, ErrTruncated
 	}
 
@@ -105,10 +94,9 @@ func DecodeAt(r io.ReaderAt, offset int64) (Record, int64, error) {
 }
 
 var (
-	// ErrCorrupted: o registro está inteiro no arquivo, mas o conteúdo não
-	// bate com o checksum (ou o cabeçalho tem valores impossíveis).
+	// conteúdo não bate com o checksum
 	ErrCorrupted = errors.New("storage: registro corrompido (checksum inválido)")
 
-	// ErrTruncated: o arquivo acaba no meio de um registro.
+	// arquivo termina no meio de um registro
 	ErrTruncated = errors.New("storage: registro incompleto no final do arquivo")
 )

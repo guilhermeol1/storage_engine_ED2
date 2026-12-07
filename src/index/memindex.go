@@ -1,30 +1,24 @@
 package index
 
-// Index é a interface que qualquer estrutura de índice precisa cumprir.
-// O engine só conversa com o índice por esta interface, então trocar a
-// implementação (map em memória, hash em disco, B+ Tree...) não exige mudar
-// engine.go além da linha que instancia o índice em Open().
+// Index guarda, para cada chave, o offset do registro mais recente no data.log.
 type Index interface {
-	// Get retorna o offset no arquivo de dados onde está o registro mais
-	// recente da chave, e se a chave existe (e não foi deletada).
+	// offset da chave e se ela existe
 	Get(key uint64) (offset int64, ok bool)
 
-	// Put registra/atualiza o offset do registro mais recente de uma chave.
+	// salva ou atualiza o offset da chave
 	Put(key uint64, offset int64)
 
-	// Delete remove a chave do índice.
+	// remove a chave
 	Delete(key uint64)
 
-	// Len retorna quantas chaves vivas existem no índice.
+	// quantidade de chaves
 	Len() int
 
-	// Keys retorna todas as chaves presentes no índice, em qualquer ordem.
-	// Usado apenas pelo Verify.
+	// todas as chaves (usado pelo Verify)
 	Keys() []uint64
 }
 
-// MemIndex é um índice simples em memória (map). Precisa ser reconstruído
-// inteiro toda vez que o engine é reaberto — ver engine.rebuildIndex().
+// MemIndex é o índice em memória, usando map.
 type MemIndex struct {
 	m map[uint64]int64
 }

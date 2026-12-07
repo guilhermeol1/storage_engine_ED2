@@ -16,9 +16,7 @@ type Engine struct {
 	idx      index.Index
 }
 
-// Open abre o engine para o dataDir informado. Se já existirem dados,
-// reconstrói o índice lendo o arquivo do início ao fim — é isso que garante
-// que os dados "sobrevivem" a um reinício do processo.
+// Open abre o engine e reconstrói o índice a partir do data.log.
 func Open(dataDir string) (*Engine, error) {
 	df, err := storage.OpenDataFile(dataDir)
 	if err != nil {
@@ -37,16 +35,8 @@ func Open(dataDir string) (*Engine, error) {
 	return e, nil
 }
 
-// rebuildIndex varre o arquivo de dados do início ao fim, registro por
-// registro, repovoando o índice. O último registro de cada chave sempre
-// vence; tombstones removem a chave do índice.
-//
-//   - Registro incompleto no final (ErrTruncated): o arquivo é cortado no
-//     último registro válido, para que as próximas escritas não fiquem
-//     escondidas atrás de bytes inválidos.
-//   - Registro com checksum inválido (ErrCorrupted): o engine se recusa a
-//     abrir, com mensagem clara, em vez de seguir com dados possivelmente
-//     errados.
+// rebuildIndex lê o log do início ao fim e monta o índice.
+// Final incompleto: corta o arquivo. Checksum inválido: não abre.
 func (e *Engine) rebuildIndex() error {
 	var offset int64
 	for {
@@ -73,9 +63,7 @@ func (e *Engine) rebuildIndex() error {
 	}
 }
 
-// Put insere ou substitui o valor de uma chave. O registro novo vai para o
-// final do log e o índice passa a apontar para ele; o registro antigo
-// continua no arquivo, mas fica inalcançável.
+// Put grava o registro no fim do log e atualiza o índice.
 func (e *Engine) Put(key uint64, value []byte) error {
 	if len(value) > storage.MaxValueLen {
 		return fmt.Errorf("engine: valor com %d bytes excede o limite de %d bytes", len(value), storage.MaxValueLen)
@@ -89,7 +77,7 @@ func (e *Engine) Put(key uint64, value []byte) error {
 	return nil
 }
 
-// Get devolve o valor da chave ou ErrNotFound.
+// Get busca o offset no índice e lê o registro do disco.
 func (e *Engine) Get(key uint64) ([]byte, error) {
 	offset, ok := e.idx.Get(key)
 	if !ok {
@@ -105,8 +93,7 @@ func (e *Engine) Get(key uint64) ([]byte, error) {
 	return rec.Value, nil
 }
 
-// Delete remove a chave gravando um tombstone no log. Devolve ErrNotFound se
-// a chave não existir.
+// Delete grava uma lápide (tombstone) e tira a chave do índice.
 func (e *Engine) Delete(key uint64) error {
 	if _, ok := e.idx.Get(key); !ok {
 		return ErrNotFound
@@ -119,11 +106,7 @@ func (e *Engine) Delete(key uint64) error {
 	return nil
 }
 
-// Verify relê o arquivo de dados inteiro e confere:
-//  1. todo registro tem checksum válido e o arquivo termina exatamente no
-//     fim do último registro (sem bytes sobrando ou registro pela metade);
-//  2. o índice atual aponta, para cada chave viva, exatamente para o último
-//     registro daquela chave no arquivo, e não contém chaves a mais.
+// Verify confere os checksums, o fim do arquivo e se o índice bate com o log.
 func (e *Engine) Verify() error {
 	expected := index.NewMemIndex()
 	var offset int64

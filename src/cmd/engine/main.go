@@ -10,7 +10,7 @@ import (
 	"storage-engine/src/protocol"
 )
 
-// Uso (normalmente chamado pelo run.sh na raiz do projeto):
+// Comandos (o run.sh usa o run):
 //
 //	engine init   --data-dir /data
 //	engine run    --data-dir /data --input /input/workload.jsonl --output /output/results.jsonl

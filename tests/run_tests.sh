@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# Roda todos os testes do grupo a partir da raiz do projeto:
-#   1. testes automatizados em Go (tests/engine_test.go);
-#   2. workloads do grupo via run.sh, em sequência no mesmo diretório de dados;
-#   3. workloads públicos da disciplina via run.sh, do mesmo jeito.
-# Os passos 2 e 3 usam o verificador oficial scripts/check_results.py.
+# Roda os testes em Go e os workloads (do grupo e públicos).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

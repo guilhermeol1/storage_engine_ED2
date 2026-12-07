@@ -8,13 +8,13 @@ import (
 
 const dataFileName = "data.log"
 
-// DataFile encapsula o arquivo append-only em disco.
+// DataFile é o arquivo de dados (só recebe escritas no fim).
 type DataFile struct {
 	f    *os.File
-	size int64 // tamanho lógico do arquivo = offset onde o próximo registro será escrito
+	size int64 // onde o próximo registro vai ser escrito
 }
 
-// OpenDataFile abre (ou cria) o arquivo de dados dentro de dataDir.
+// OpenDataFile abre ou cria o data.log.
 func OpenDataFile(dataDir string) (*DataFile, error) {
 	if dataDir == "" {
 		return nil, fmt.Errorf("storage: --data-dir não informado")
@@ -35,12 +35,8 @@ func OpenDataFile(dataDir string) (*DataFile, error) {
 	return &DataFile{f: f, size: st.Size()}, nil
 }
 
-// Append escreve um registro já serializado no final do arquivo e devolve o
-// offset onde ele começou (é esse offset que entra no índice).
-//
-// Não chamamos Sync() a cada escrita: recuperação após crash não é requisito
-// desta edição, e o fsync por operação deixaria workloads grandes muito
-// lentos. O Sync() acontece no Close(), no encerramento normal do processo.
+// Append escreve no fim do arquivo e devolve o offset do registro.
+// Sem fsync aqui, só no Close.
 func (d *DataFile) Append(encoded []byte) (int64, error) {
 	offset := d.size
 	n, err := d.f.WriteAt(encoded, offset)
@@ -51,17 +47,15 @@ func (d *DataFile) Append(encoded []byte) (int64, error) {
 	return offset, nil
 }
 
-// ReadAt expõe o arquivo como io.ReaderAt para o storage.DecodeAt.
+// ReadAt é usado pelo DecodeAt.
 func (d *DataFile) ReadAt(p []byte, off int64) (int, error) {
 	return d.f.ReadAt(p, off)
 }
 
-// Size devolve o tamanho atual do arquivo de dados em bytes.
+// Size é o tamanho atual do arquivo em bytes.
 func (d *DataFile) Size() int64 { return d.size }
 
-// Truncate corta o arquivo em `size` bytes. Usado na abertura para descartar
-// um registro final incompleto, para que as próximas escritas não fiquem
-// "escondidas" atrás de bytes inválidos.
+// Truncate corta o arquivo (descarta um final incompleto).
 func (d *DataFile) Truncate(size int64) error {
 	if err := d.f.Truncate(size); err != nil {
 		return fmt.Errorf("storage: falha ao truncar o arquivo de dados: %w", err)
@@ -70,7 +64,7 @@ func (d *DataFile) Truncate(size int64) error {
 	return nil
 }
 
-// Close força os dados para o disco e fecha o arquivo.
+// Close sincroniza com o disco e fecha.
 func (d *DataFile) Close() error {
 	if err := d.f.Sync(); err != nil {
 		d.f.Close()
